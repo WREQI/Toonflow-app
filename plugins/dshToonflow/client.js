@@ -3,7 +3,8 @@
  *
  * 三件事：
  *   ① 注册一个右侧栏 tab 类型（kind: `toonflow`），引导页给一张卡片；
- *   ② 正文是一个 iframe，指向本插件的同源反向代理（或直连上游）；
+ *   ② 打开时把真正的页面交给宿主自带的 `browser` 页签（桌面走 webview，
+ *      网页走宿主维护的 iframe），本插件只负责算出同源代理地址；
  *   ③ 设置页加一张「Toonflow」卡片，改地址/开关代理/重新探测。
  *
  * 格式：`__ModuleLoader__` 懒 CJS（与 DSH 内置客户端插件产物一致），
@@ -89,7 +90,6 @@ window.__ModuleLoader__.load({
         cursor: 'pointer',
         whiteSpace: 'nowrap',
       },
-      frame: { width: '100%', height: '100%', border: '0', display: 'block', background: '#0b0b0c' },
       frameWrap: { width: '100%', height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0 },
       overlay: {
         position: 'absolute',
@@ -108,6 +108,9 @@ window.__ModuleLoader__.load({
       },
     }
 
+    /** apply 时存下来的 ctx，供设置卡片里的按钮使用。 */
+    var ctxRef = { current: null }
+
     /** 读 JSON；失败回 null，界面自己显示错误。 */
     function readJson(url, init) {
       return fetch(url, init || { cache: 'no-store' })
@@ -119,7 +122,7 @@ window.__ModuleLoader__.load({
         })
     }
 
-    /** 把配置拼成真正的 iframe 地址。 */
+    /** 把配置拼成要交给 browser 页签的地址。 */
     function embedUrl(config) {
       if (config === null || config === undefined) return null
       var path = typeof config.initialPath === 'string' && config.initialPath !== '' ? config.initialPath : '/'
@@ -133,11 +136,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * tab 正文。
+     * tab 正文：**不自绘 iframe**，改为打开宿主自带的 `browser` 页签。
      *
-     * 拿到框架注入的 `useTabInfo`（读 `tab.navigation.params`）与 `useStore`。
-     * 这里不需要 store：一个 tab 一个 iframe，刷新用 `tab.actions.bindCommands`
-     * 把刷新命令接到 iframe 的 reload 上，让 DSH 的刷新快捷键也能用。
+     * 为什么这么做（踩过的坑）：DSH 桌面壳的页面来自 `dsh-app://` 自定义协议，
+     * 自己写 iframe 时相对路径不会命中宿主的 HTTP 路由，插件路由在壳里是 404；
+     * 而宿主的 `browser` 页签已经处理好了这件事——桌面端走 Electron `<webview>`，
+     * 网页端走宿主维护的 sandboxed iframe，主题、历史、Cookie、保活都归它管。
+     * 主人在 freebie-radar 里用的就是这条路径。
+     *
+     * 本 tab 因此只做一件事：算出要打开的地址，然后让位给 browser 页签。
      */
     function ToonflowBody(props) {
       var useTabInfo = props.useTabInfo
@@ -150,10 +157,9 @@ window.__ModuleLoader__.load({
       var errorState = React.useState('')
       var error = errorState[0]
       var setError = errorState[1]
-      var reloadState = React.useState(0)
-      var reloadKey = reloadState[0]
-      var setReloadKey = reloadState[1]
-      var frameRef = React.useRef(null)
+      var openedState = React.useState(false)
+      var opened = openedState[0]
+      var setOpened = openedState[1]
 
       React.useEffect(function () {
         var cancelled = false
@@ -171,72 +177,48 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      // 让本 tab 的刷新命令接到 iframe：DSH 的刷新快捷键/菜单会用到。
+      // 打开真正的浏览器页签，然后关掉自己（让位，不留一个空壳 tab）。
       React.useEffect(
         function () {
-          if (tab === undefined || tab.actions === undefined) return
-          return tab.actions.bindCommands({
-            refresh: function () {
-              var node = frameRef.current
-              if (node !== null && typeof node.contentWindow !== 'undefined') {
-                try {
-                  // 同源（代理模式）才能这样刷；跨源就退回重设 src。
-                  node.contentWindow.location.reload()
-                  return
-                } catch (err) {
-                  /* 跨源，走下面的重设 src */
-                }
-              }
-              setReloadKey(function (value) {
-                return value + 1
-              })
-            },
-          })
+          if (config === null || opened || tab === undefined) return
+          var url = embedUrl(config)
+          var params = tab.navigation === undefined ? undefined : tab.navigation.params
+          if (params !== undefined && params !== null && typeof params.path === 'string') {
+            var overridePath = params.path.charAt(0) === '/' ? params.path : '/' + params.path
+            url = embedUrl(Object.assign({}, config, { initialPath: overridePath }))
+          }
+          if (url === null) {
+            setError('还没有可用的 Toonflow 地址。')
+            return
+          }
+          setOpened(true)
+          try {
+            tab.actions.openTab('browser', { params: { url: url }, replaceTab: true })
+          } catch (e) {
+            setError('打开失败：' + String(e))
+            setOpened(false)
+          }
         },
-        [tab === undefined ? null : tab.actions, tab === undefined ? null : tab.id],
+        [config === null ? null : config.upstream, tab === undefined ? null : tab.id, opened],
       )
 
-      var url = embedUrl(config)
-      // 导航参数可以覆盖初始路径（比如从别处 openTab 时带 params.path）。
-      var params = tab === undefined || tab.navigation === undefined ? undefined : tab.navigation.params
-      if (params !== undefined && params !== null && typeof params.path === 'string' && config !== null) {
-        var overridePath = params.path.charAt(0) === '/' ? params.path : '/' + params.path
-        url = embedUrl(Object.assign({}, config, { initialPath: overridePath }))
-      }
-
-      if (config === null) {
-        return h(
-          'div',
-          { style: S.frameWrap },
-          h('div', { style: S.overlay }, error === '' ? '正在读取 Toonflow 配置…' : error),
-        )
-      }
-
-      if (url === null) {
+      var label = config === null ? 'Toonflow' : config.label || 'Toonflow'
+      if (error !== '') {
         return h(
           'div',
           { style: S.frameWrap },
           h(
             'div',
             { style: S.overlay },
-            h('div', null, '还没有可用的 Toonflow 地址。'),
-            h('div', { style: { color: C.dim } }, '打开 设置 → Toonflow，填 upstream（默认 http://127.0.0.1:3000）。'),
+            h('div', null, error),
+            h('div', { style: { color: C.dim, fontSize: '11.5px' } }, '打开 设置 → Toonflow 检查地址。'),
           ),
         )
       }
-
       return h(
         'div',
         { style: S.frameWrap },
-        h('iframe', {
-          key: url + '#' + reloadKey,
-          ref: frameRef,
-          src: url,
-          style: S.frame,
-          title: (config.label || 'Toonflow') + ' 画布',
-          allow: 'clipboard-read; clipboard-write; fullscreen; autoplay',
-          allowFullScreen: true,
-        }),
+        h('div', { style: S.overlay }, h('div', null, '正在打开 ' + label + '…')),
       )
     }
 
@@ -335,6 +317,23 @@ window.__ModuleLoader__.load({
           })
       }, [])
 
+      var openInSidebar = React.useCallback(function () {
+        var url = embedUrl(config)
+        if (url === null) {
+          setStatus('还没有可用的地址。')
+          setTone('warn')
+          return
+        }
+        try {
+          ctxRef.current.sidebarRight.openTab('browser', { params: { url: url } })
+          setStatus('已在侧栏浏览器打开：' + url)
+          setTone('ok')
+        } catch (error) {
+          setStatus('打开失败：' + String(error))
+          setTone('warn')
+        }
+      }, [config])
+
       var restore = React.useCallback(function () {
         setBusy(true)
         setStatus('恢复默认中…')
@@ -404,6 +403,14 @@ window.__ModuleLoader__.load({
                 onClick: doProbe,
               },
               '重新探测',
+            ),
+            h(
+              'button',
+              {
+                style: S.buttonOn,
+                onClick: openInSidebar,
+              },
+              '在侧栏打开',
             ),
           ),
           h(
@@ -488,6 +495,7 @@ window.__ModuleLoader__.load({
      */
     function apply(ctx) {
       window.__DSH_TOONFLOW_APPLY__ = true
+      ctxRef.current = ctx
 
       // ① tab 类型：一个页类型，不需要 patterns（按 kind 打开）。
       ctx.effect(function () {
@@ -506,7 +514,7 @@ window.__ModuleLoader__.load({
                 return 'Toonflow'
               },
               description: function () {
-                return 'AI 短剧 / 漫剧画布，直接在这里打开'
+                return 'AI 短剧 / 漫剧画布，在侧栏浏览器里打开'
               },
             },
           ],

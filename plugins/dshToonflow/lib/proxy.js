@@ -176,6 +176,25 @@ export function createProxyHandler({ getUpstream, getTimeout, onWarn }) {
     }
     // 让上游看到自己的 host，而不是 DSH 的；有些框架会据此拼绝对链接。
     headers.host = target.host
+
+    // Toonflow 的 `getAppOrigin` 要求 origin/referer 的 host 必须等于它收到的 Host，
+    // 否则回 403「页面来源与服务地址不一致」。浏览器发来的是 DSH 的地址，
+    // 所以这里把两者的主机部分换成上游的；路径与查询保持原样（有些接口只校验 host）。
+    // 这是同源代理必须做的一步：不换的话所有 /api 都是 403。
+    for (const key of ['origin', 'referer']) {
+      const raw = headers[key]
+      const value = Array.isArray(raw) ? raw[0] : raw
+      if (typeof value !== 'string' || value === '') continue
+      try {
+        const parsed = new URL(value)
+        parsed.protocol = target.protocol
+        parsed.host = target.host
+        headers[key] = parsed.toString()
+      } catch {
+        /* 不是合法 URL 就原样留着，让上游自己判断 */
+      }
+    }
+
     // 我们替浏览器说「可以接受压缩」，但自己会解压，所以崩掉压缩省一次往返。
     delete headers['accept-encoding']
 
