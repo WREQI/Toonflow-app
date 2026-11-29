@@ -4,7 +4,7 @@
  * 三件事：
  *   ① 注册一个右侧栏 tab 类型（kind: `toonflow`），引导页给一张卡片；
  *   ② 打开时把真正的页面交给宿主自带的 `browser` 页签（桌面走 webview，
- *      网页走宿主维护的 iframe），本插件只负责算出同源代理地址；
+ *      网页走宿主维护的 iframe），本插件只负责算出上游绝对地址；
  *   ③ 设置页加一张「Toonflow」卡片，改地址/开关代理/重新探测。
  *
  * 格式：`__ModuleLoader__` 懒 CJS（与 DSH 内置客户端插件产物一致），
@@ -25,8 +25,8 @@ window.__ModuleLoader__.load({
     var React = require('react')
     var h = React.createElement
 
-    // 排查标记：页面里 `window.__DSH_TOONFLOW_CLIENT__` 应为 'v1'。
-    window.__DSH_TOONFLOW_CLIENT__ = 'v1'
+    // 排查标记：页面里 `window.__DSH_TOONFLOW_CLIENT__` 应为 'v2'。
+    window.__DSH_TOONFLOW_CLIENT__ = 'v2'
 
     var KIND = 'toonflow'
     var ID = 'dsh-toonflow'
@@ -122,32 +122,21 @@ window.__ModuleLoader__.load({
         })
     }
 
-    /** 把配置拼成要交给 browser 页签的地址。 */
+    /** 把配置拼成要交给 browser 页签的地址。永远直连上游，绝不走同源代理。 */
     function embedUrl(config) {
       if (config === null || config === undefined) return null
       var path = typeof config.initialPath === 'string' && config.initialPath !== '' ? config.initialPath : '/'
       if (path.charAt(0) !== '/') path = '/' + path
-      // 必须给宿主的 browser 页签一个**绝对地址**：
-      // 它收到不带协议头的值时一律按 https:// 补全（见 parseBrowserAddress），
-      // 相对路径会被解释成 https://dsh-toonflow/upstream/ 这种鬼东西。
-      // 同源地址（= 代理前缀）它还会直接拒绝（application-origin），
-      // 所以默认走直连上游，代理只在需要绕过 X-Frame-Options 时才开。
-      if (config.proxy === true) {
-        var prefix = typeof config.prefix === 'string' && config.prefix !== '' ? config.prefix : '/dsh-toonflow/upstream'
-        return absoluteUrl(prefix + path)
-      }
+      // 必须给宿主的 browser 页签一个**绝对、跨源**地址：
+      // 1) 不带协议头时 parseBrowserAddress 一律按 https:// 补全，
+      //    相对路径会变成 https://dsh-toonflow/upstream/；
+      // 2) 同源地址（代理前缀 /dsh-toonflow/upstream）会被直接拒绝
+      //    （reason: application-origin）。
+      // 所以侧栏永远打开 upstream（默认 http://127.0.0.1:3000/），
+      // 哪怕设置里把 proxy 打开了也不把代理 URL 交给 browser。
       var base = typeof config.upstream === 'string' ? config.upstream.replace(/\/+$/, '') : ''
       if (base === '') return null
       return base + path
-    }
-
-    /** 把站点内路径配上当前页面来源，得到 browser 页签能接受的绝对地址。 */
-    function absoluteUrl(pathAndQuery) {
-      try {
-        return new URL(pathAndQuery, window.location.origin).href
-      } catch (error) {
-        return pathAndQuery
-      }
     }
 
     /**
@@ -443,7 +432,11 @@ window.__ModuleLoader__.load({
               },
               config.proxy === true ? '已开启 · 点此关闭' : '已关闭 · 点此开启',
             ),
-            h('span', { style: { fontSize: '11px', color: C.dim } }, '推荐开启：绕过 X-Frame-Options / CSP'),
+            h(
+              'span',
+              { style: { fontSize: '11px', color: C.dim } },
+              '侧栏浏览器会拒绝同源地址，保持关闭。直连上游即可。',
+            ),
           ),
           h(
             'div',
@@ -480,9 +473,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: S.note },
-            '侧栏嵌入地址：' +
-              (config.proxy === true ? config.prefix || '/dsh-toonflow/upstream' : config.upstream) +
-              (config.initialPath || '/'),
+            '侧栏嵌入地址：' + (config.upstream || '') + (config.initialPath || '/'),
           ),
         ),
         h(

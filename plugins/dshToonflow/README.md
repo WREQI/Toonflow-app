@@ -24,7 +24,7 @@ DSH 是个插件化的 Agent Harness，Toonflow 是个完整的独立应用（Bu
 
 走同源前缀就没有这个问题。难点在于 Toonflow 前端用的是**绝对路径** `/api/...`：挂在 `/dsh-toonflow/upstream/` 下时，页面自己的请求会打到 DSH 根路径，撞上 DSH 的 API。`<base>` 只影响相对 URL，救不了绝对路径，所以代理会在 HTML 的 `<head>` 最前面注入一段改写器，接管 `fetch` / `XMLHttpRequest` / `EventSource` 的 URL 解析。
 
-> 代理默认**开启**。如果主人本来就在反代后面跑 Toonflow，或者更喜欢直连，设置里一键关掉即可。
+> 代理默认**关闭**。DSH 自带的 `browser` 页签会拒绝同源地址（`application-origin`），把代理 URL 交给它就会报 `ok: false`。Toonflow 的 Express 没加 `X-Frame-Options` / CSP，直连 `http://127.0.0.1:3000/` 就能嵌。只有将来遇到不允许被嵌的版本时才需要另想办法。
 
 ---
 
@@ -54,7 +54,7 @@ dsh plugin --profile desktop add git+https://github.com/WREQI/Toonflow-app.git#p
 按这个顺序查：
 
 1. `dsh --profile desktop --dump-config | grep toonflow` —— 有没有这一行
-2. 页面 console 里 `window.__DSH_TOONFLOW_CLIENT__` —— 应该是 `'v1'`，没有说明客户端 bundle 没加载
+2. 页面 console 里 `window.__DSH_TOONFLOW_CLIENT__` —— 应该是 `'v2'`，没有说明客户端 bundle 没加载
 3. `window.__DSH_TOONFLOW_APPLY__` —— 应该是 `true`，没有说明 `apply` 没被调用
 4. 宿主日志里搜 `[dsh-toonflow]` —— 会打出实际用的 upstream 和配置来源
 
@@ -71,7 +71,7 @@ dsh plugin --profile desktop add git+https://github.com/WREQI/Toonflow-app.git#p
   "upstream": "http://127.0.0.1:3000",
   "label": "Toonflow",
   "initialPath": "/",
-  "proxy": true,
+  "proxy": false,
   "proxyTimeoutMs": 900000,
   "probeTimeoutMs": 2500
 }
@@ -82,7 +82,7 @@ dsh plugin --profile desktop add git+https://github.com/WREQI/Toonflow-app.git#p
 | `upstream` | Toonflow 服务地址。只接受 `http:` / `https:` |
 | `label` | 侧栏标签上显示的名字 |
 | `initialPath` | 打开时落到哪个路径 |
-| `proxy` | 是否走同源反代（推荐开） |
+| `proxy` | 是否走同源反代。侧栏浏览器会拒绝同源地址，**默认关、也请保持关** |
 | `proxyTimeoutMs` | 代理超时。生成视频时有长轮询，默认 15 分钟 |
 | `probeTimeoutMs` | 探测超时 |
 

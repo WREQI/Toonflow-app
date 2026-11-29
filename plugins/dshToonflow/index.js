@@ -322,7 +322,7 @@ export function apply(ctx) {
           const lines = [
             result.ok ? `Toonflow 可达：${target}` : `Toonflow 不可达：${target}`,
             result.ok ? `HTTP ${result.status} · ${result.ms}ms` : `原因：${result.detail ?? 'unknown'} (${result.ms}ms)`,
-            `侧栏嵌入：${PROXY_PREFIX}${config.initialPath}（代理 ${config.proxy ? '开' : '关'}）`,
+            `侧栏嵌入：${String(config.upstream).replace(/\/+$/, '')}${config.initialPath}（代理 ${config.proxy ? '开' : '关'}，侧栏始终直连上游）`,
           ]
           if (!result.ok) lines.push('提示：Toonflow 没起的话，先在它自己的目录跑起来，或用设置里的「重新探测」确认端口。')
           return lines.join('\n')
