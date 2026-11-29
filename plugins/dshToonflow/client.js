@@ -126,13 +126,28 @@ window.__ModuleLoader__.load({
     function embedUrl(config) {
       if (config === null || config === undefined) return null
       var path = typeof config.initialPath === 'string' && config.initialPath !== '' ? config.initialPath : '/'
+      if (path.charAt(0) !== '/') path = '/' + path
+      // 必须给宿主的 browser 页签一个**绝对地址**：
+      // 它收到不带协议头的值时一律按 https:// 补全（见 parseBrowserAddress），
+      // 相对路径会被解释成 https://dsh-toonflow/upstream/ 这种鬼东西。
+      // 同源地址（= 代理前缀）它还会直接拒绝（application-origin），
+      // 所以默认走直连上游，代理只在需要绕过 X-Frame-Options 时才开。
       if (config.proxy === true) {
         var prefix = typeof config.prefix === 'string' && config.prefix !== '' ? config.prefix : '/dsh-toonflow/upstream'
-        return prefix + (path.charAt(0) === '/' ? path : '/' + path)
+        return absoluteUrl(prefix + path)
       }
       var base = typeof config.upstream === 'string' ? config.upstream.replace(/\/+$/, '') : ''
       if (base === '') return null
-      return base + (path.charAt(0) === '/' ? path : '/' + path)
+      return base + path
+    }
+
+    /** 把站点内路径配上当前页面来源，得到 browser 页签能接受的绝对地址。 */
+    function absoluteUrl(pathAndQuery) {
+      try {
+        return new URL(pathAndQuery, window.location.origin).href
+      } catch (error) {
+        return pathAndQuery
+      }
     }
 
     /**

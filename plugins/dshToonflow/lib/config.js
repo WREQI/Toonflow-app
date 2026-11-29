@@ -21,8 +21,16 @@ export const DEFAULTS = Object.freeze({
   label: 'Toonflow',
   /** 打开侧栏时自动点开的路径（相对 upstream 根）。 */
   initialPath: '/',
-  /** 走本地反向代理（推荐）：同源 iframe，绕过 X-Frame-Options / CSP。 */
-  proxy: true,
+  /**
+   * 走本地反向代理。
+   *
+   * 默认**关闭**：宿主自带 browser 页签会拒绝打开与 DSH 同源的地址
+   * （parseBrowserAddress 的 application-origin），而代理地址正是同源。
+   * Toonflow 的 Express 没加 X-Frame-Options / CSP，直连就能嵌，
+   * 并且它的 origin 校验只认自己的 host，直连天然通过。
+   * 只有将来遇到不允许被嵌的版本时，才需要换成别的宿主方式。
+   */
+  proxy: false,
   /** 代理超时（毫秒）。生成视频时页面会有长轮询，给宽一点。 */
   proxyTimeoutMs: 15 * 60 * 1000,
   /** 探测上游是否活着时的超时（毫秒）。 */
