@@ -1,0 +1,29 @@
+// 本机 Magpie 网关供应商：把主人在 DSH 里已配好的模型接到 Toonflow。
+// 网关在 127.0.0.1:3425，走 OpenAI 兼容协议；密钥只存在 Toonflow 的配置里。
+const rules = [
+  {
+    type: "input",
+    field: "apiKey" as const,
+    title: "API Key",
+    value: "",
+    props: { type: "password", showPassword: true, autocomplete: "off" },
+  },
+];
+
+export default {
+  id: "magpieLocal" as const,
+  label: "本机 Magpie",
+  version: "1.0.0",
+  apiUrl: "http://127.0.0.1:3425/v1",
+  protocol: "openai-completions" as const,
+  readme: "本机 Magpie 网关提供的模型，与 DSH 共用同一套凭据。",
+  rules,
+  // 模型列表可按需增删；id 必须是网关认的模型名
+  models: [
+    { id: "vst110/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", type: "text" as const, contextWindow: 1048576, maxOutputTokens: 384000 },
+    { id: "vst110/deepseek-v4-pro", label: "DeepSeek V4 Pro", type: "text" as const, contextWindow: 1000000, maxOutputTokens: 384000 },
+    { id: "vst110/glm-5.3", label: "GLM-5.3", type: "text" as const, contextWindow: 1000000, maxOutputTokens: 131072 },
+    { id: "auto/gpt-5.6-sol", label: "GPT-5.6 Sol", type: "text" as const, contextWindow: 272000, maxOutputTokens: 128000 },
+    { id: "auto/claude-sonnet-5-5", label: "Claude Sonnet 5.5", type: "text" as const, contextWindow: 200000, maxOutputTokens: 64000 },
+  ],
+};

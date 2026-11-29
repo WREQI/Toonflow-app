@@ -31,3 +31,5 @@ Thumbs.db
 *.keychain-db
 .tmp/
 .claude
+# 本地运行时与数据（不随仓库分发）
+.bin/

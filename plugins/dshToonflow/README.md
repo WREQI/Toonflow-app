@@ -117,3 +117,51 @@ dsh plugin --profile desktop add git+https://github.com/WREQI/Toonflow-app.git#p
 ## 许可
 
 MIT，跟上游一致。
+
+---
+
+## 接本机已配好的模型
+
+Toonflow 自己不带模型，要单独配。如果本机已经有网关（比如 DSH 用的 Magpie，`127.0.0.1:3425`），
+可以直接复用同一套凭据，不用再买一份额度。
+
+**文本模型**（剧本、分镜、提示词都用它）走 Toonflow 的 `customProviders`，写进
+`data/settings.json` 的 `settings.customProviders`：
+
+```json
+{
+  "id": "magpieLocal",
+  "label": "本机 Magpie",
+  "apiUrl": "http://127.0.0.1:3425/v1",
+  "protocol": "openai-completions",
+  "apiKey": "<本机网关密钥>",
+  "models": [
+    { "id": "vst110/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash", "contextWindow": 1048576, "maxOutputTokens": 384000 }
+  ]
+}
+```
+
+**供应商定义文件**（在 Toonflow 界面「设置 → 媒体模型」里可见）走 `data/providers/<id>.ts`，
+模板见 [`providers/magpieLocal.ts.example`](providers/magpieLocal.ts.example)。文件名必须等于
+`id` + `.ts`，`id` 必须小驼峰。
+
+`data/` 整个目录被 `.gitignore` 忽略（里面有密钥），所以这些配置不会被提交。
+
+### 验证
+
+改了配置后，用 Toonflow 自己的接口确认模型已注册：
+
+```sh
+curl -s http://127.0.0.1:3000/api/ai/models \
+  -H "origin: http://127.0.0.1:3000" -H "x-toonflow-workspace: 1"
+```
+
+真正推理一次：
+
+```sh
+curl -s http://127.0.0.1:3000/api/ai/generate \
+  -H "origin: http://127.0.0.1:3000" -H "x-toonflow-workspace: 1" \
+  -H "content-type: application/json" \
+  -d '{"providerId":"magpieLocal","modelId":"vst110/deepseek-v4.1-flash",
+       "context":{"messages":[{"role":"user","content":"你好","timestamp":0}]}}'
+```
