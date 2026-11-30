@@ -4,7 +4,7 @@
  * 三件事：
  *   ① 注册一个右侧栏 tab 类型（kind: `toonflow`），引导页给一张卡片；
  *   ② 打开时把真正的页面交给宿主自带的 `browser` 页签（桌面走 webview，
- *      网页走宿主维护的 iframe），本插件只负责算出上游绝对地址；
+ *      网页走宿主维护的 iframe），本插件只负责算出同源代理地址；
  *   ③ 设置页加一张「Toonflow」卡片，改地址/开关代理/重新探测。
  *
  * 格式：`__ModuleLoader__` 懒 CJS（与 DSH 内置客户端插件产物一致），
@@ -25,8 +25,8 @@ window.__ModuleLoader__.load({
     var React = require('react')
     var h = React.createElement
 
-    // 排查标记：页面里 `window.__DSH_TOONFLOW_CLIENT__` 应为 'v2'。
-    window.__DSH_TOONFLOW_CLIENT__ = 'v2'
+    // 排查标记：页面里 `window.__DSH_TOONFLOW_CLIENT__` 应为 'v1'。
+    window.__DSH_TOONFLOW_CLIENT__ = 'v1'
 
     var KIND = 'toonflow'
     var ID = 'dsh-toonflow'
@@ -111,6 +111,122 @@ window.__ModuleLoader__.load({
     /** apply 时存下来的 ctx，供设置卡片里的按钮使用。 */
     var ctxRef = { current: null }
 
+    /**
+     * 宿主的基础组件库。
+     *
+     * 拿不到也不要紧：菜单行会退回一个纯按钮。宿主把组件库放在启动图里，
+     * 正常情况下 require 一定成功；加 try 只是不想让一个装饰性依赖拖垮整个插件。
+     */
+    var primitives = null
+    try {
+      primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+    } catch (error) {
+      primitives = null
+    }
+    var MenuRow = primitives !== null && typeof primitives.MenuItemButton === 'function'
+      ? primitives.MenuItemButton
+      : null
+
+    /** 引导页卡片用的立方体占位图标（与宿主卡片同款轮廓）。 */
+    function CubeGlyph(props) {
+      var size = typeof props.size === 'number' ? props.size : 16
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.3,
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('path', { d: 'M8 1.8 14 5v6l-6 3.2L2 11V5z' }),
+        h('path', { d: 'M2 5l6 3.2L14 5' }),
+        h('path', { d: 'M8 8.2v6' }),
+      )
+    }
+
+    /**
+     * 打开 Toonflow。
+     *
+     * 从「更多工具」菜单进来时，当前显示的通常就是引导页；这时原位替换它，
+     * 和宿主自己的卡片行为一致（卡片走的是 tab.actions.openTab(replaceTab)）。
+     */
+    function openToonflow() {
+      var ctx = ctxRef.current
+      if (ctx === null || ctx.sidebarRight === undefined || ctx.sidebarRight === null) return
+      var active
+      try {
+        active = ctx.sidebarRight.active()
+      } catch (error) {
+        active = undefined
+      }
+      try {
+        if (active !== undefined && active !== null && active.kind === 'guide') {
+          ctx.sidebarRight.openTab(KIND, { replaceTab: active.id })
+          return
+        }
+        ctx.sidebarRight.openTab(KIND)
+      } catch (error) {
+        // 没有已挂载的会话面时 openTab 会抛；那是宿主状态问题，不该冒泡到菜单。
+      }
+    }
+
+    /**
+     * 「更多工具」菜单里的一行。
+     *
+     * 这个 slot 是 list，行是组件；owner 给 `onDismiss`，点了必须先关菜单再动作，
+     * 否则菜单会浮在刚被替换掉的内容上。
+     */
+    function ToonflowMoreRow(props) {
+      var onDismiss = typeof props.onDismiss === 'function' ? props.onDismiss : function () {}
+      var icon = h(CubeGlyph, { size: 16 })
+      if (MenuRow !== null) {
+        return h(
+          MenuRow,
+          {
+            icon: icon,
+            onSelect: function () {
+              onDismiss()
+              openToonflow()
+            },
+          },
+          'Toonflow',
+        )
+      }
+      return h(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitem',
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            width: '100%',
+            minHeight: '32px',
+            padding: '0 10px',
+            border: '0',
+            borderRadius: '8px',
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-primary, inherit)',
+            font: 'inherit',
+            fontSize: '13px',
+            textAlign: 'left',
+            cursor: 'pointer',
+          },
+          onClick: function () {
+            onDismiss()
+            openToonflow()
+          },
+        },
+        icon,
+        'Toonflow',
+      )
+    }
+
     /** 读 JSON；失败回 null，界面自己显示错误。 */
     function readJson(url, init) {
       return fetch(url, init || { cache: 'no-store' })
@@ -122,21 +238,32 @@ window.__ModuleLoader__.load({
         })
     }
 
-    /** 把配置拼成要交给 browser 页签的地址。永远直连上游，绝不走同源代理。 */
+    /** 把配置拼成要交给 browser 页签的地址。 */
     function embedUrl(config) {
       if (config === null || config === undefined) return null
       var path = typeof config.initialPath === 'string' && config.initialPath !== '' ? config.initialPath : '/'
       if (path.charAt(0) !== '/') path = '/' + path
-      // 必须给宿主的 browser 页签一个**绝对、跨源**地址：
-      // 1) 不带协议头时 parseBrowserAddress 一律按 https:// 补全，
-      //    相对路径会变成 https://dsh-toonflow/upstream/；
-      // 2) 同源地址（代理前缀 /dsh-toonflow/upstream）会被直接拒绝
-      //    （reason: application-origin）。
-      // 所以侧栏永远打开 upstream（默认 http://127.0.0.1:3000/），
-      // 哪怕设置里把 proxy 打开了也不把代理 URL 交给 browser。
+      // 必须给宿主的 browser 页签一个**绝对地址**：
+      // 它收到不带协议头的值时一律按 https:// 补全（见 parseBrowserAddress），
+      // 相对路径会被解释成 https://dsh-toonflow/upstream/ 这种鬼东西。
+      // 同源地址（= 代理前缀）它还会直接拒绝（application-origin），
+      // 所以默认走直连上游，代理只在需要绕过 X-Frame-Options 时才开。
+      if (config.proxy === true) {
+        var prefix = typeof config.prefix === 'string' && config.prefix !== '' ? config.prefix : '/dsh-toonflow/upstream'
+        return absoluteUrl(prefix + path)
+      }
       var base = typeof config.upstream === 'string' ? config.upstream.replace(/\/+$/, '') : ''
       if (base === '') return null
       return base + path
+    }
+
+    /** 把站点内路径配上当前页面来源，得到 browser 页签能接受的绝对地址。 */
+    function absoluteUrl(pathAndQuery) {
+      try {
+        return new URL(pathAndQuery, window.location.origin).href
+      } catch (error) {
+        return pathAndQuery
+      }
     }
 
     /**
@@ -432,11 +559,7 @@ window.__ModuleLoader__.load({
               },
               config.proxy === true ? '已开启 · 点此关闭' : '已关闭 · 点此开启',
             ),
-            h(
-              'span',
-              { style: { fontSize: '11px', color: C.dim } },
-              '侧栏浏览器会拒绝同源地址，保持关闭。直连上游即可。',
-            ),
+            h('span', { style: { fontSize: '11px', color: C.dim } }, '推荐开启：绕过 X-Frame-Options / CSP'),
           ),
           h(
             'div',
@@ -473,7 +596,9 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: S.note },
-            '侧栏嵌入地址：' + (config.upstream || '') + (config.initialPath || '/'),
+            '侧栏嵌入地址：' +
+              (config.proxy === true ? config.prefix || '/dsh-toonflow/upstream' : config.upstream) +
+              (config.initialPath || '/'),
           ),
         ),
         h(
@@ -512,18 +637,6 @@ window.__ModuleLoader__.load({
           title: function () {
             return 'Toonflow'
           },
-          guide: [
-            {
-              id: 'open',
-              order: 60,
-              title: function () {
-                return 'Toonflow'
-              },
-              description: function () {
-                return 'AI 短剧 / 漫剧画布，在侧栏浏览器里打开'
-              },
-            },
-          ],
         })
       }, 'dsh-toonflow.type')
 
@@ -568,7 +681,21 @@ window.__ModuleLoader__.load({
         })
       }, 'dsh-toonflow.title')
 
-      // ④ 设置卡片。
+      // ④ 「更多工具」菜单行：引导页卡片已收进这里。
+      ctx.effect(function () {
+        return ctx.slots.inject('sidebar.right.tab.guide.actions', function () {
+          return ctx.slots.register(
+            {
+              name: 'sidebar.right.tab.guide.actions',
+              id: 'dsh-toonflow',
+              order: 10,
+            },
+            ToonflowMoreRow,
+          )
+        })
+      }, 'dsh-toonflow.more')
+
+      // ⑤ 设置卡片。
       ctx.effect(function () {
         return ctx.slots.inject('settings.section', function () {
           return ctx.slots.register(
@@ -587,7 +714,7 @@ window.__ModuleLoader__.load({
     }
 
     exports.apply = apply
-    exports.inject = ['slots', 'sidebarRightTabs']
+    exports.inject = ['slots', 'sidebarRightTabs', 'sidebarRight']
     return module.exports
   },
 })
